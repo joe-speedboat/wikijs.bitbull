@@ -2,7 +2,7 @@
 title: Hermes Agent on K3S
 description: Set up a complete Hermes lab instance with WebUI, Dashboard, Browserless CDP, Python addons, Ansible, and Velero-backed maintenance.
 published: true
-date: 2026-12-03T08:30:31.827Z
+date: 2026-12-03T08:32:51.771Z
 tags: ansible, kubernetes, hermes, k3s, velero
 editor: markdown
 dateCreated: 2026-12-03T08:27:41.616Z
@@ -96,9 +96,9 @@ To call the full setup functional, verify **a real login and model-backed chat**
 ## References
 
 - [Installer release](https://github.com/Tuxbull-Open-Source/kube.hermes_setup)
-- [Component overview](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/docs/components.md)
-- [Installer script flowcharts](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/docs/installer-flowcharts.md)
-- [Host maintenance and recovery](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/docs/host-maintenance.md)
-- [Persistent software layers](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/docs/persistent-software.md)
+- [Component overview](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/blob/main/docs/components.md)
+- [Installer script flowcharts](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/blob/main/docs/installer-flowcharts.md)
+- [Host maintenance and recovery](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/blob/main/docs/host-maintenance.md)
+- [Persistent software layers](https://github.com/Tuxbull-Open-Source/kube.hermes_setup/blob/main/docs/persistent-software.md)
 - [K3s networking and ingress](https://docs.k3s.io/networking/networking-services)
 - [Velero file-system backup](https://velero.io/docs/v1.18/file-system-backup/)
