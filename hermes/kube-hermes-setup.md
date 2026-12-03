@@ -1,11 +1,11 @@
 ---
-title: Hermes Agent on Kubernetes — From installation to recovery
+title: Hermes Agent on K3S
 description: Set up a complete Hermes lab instance with WebUI, Dashboard, Browserless CDP, Python addons, Ansible, and Velero-backed maintenance.
 published: true
-date: 2026-12-03T08:11:15Z
-tags: hermes, kubernetes, k3s, ansible, velero
+date: 2026-12-03T08:28:29.350Z
+tags: ansible, kubernetes, hermes, k3s, velero
 editor: markdown
-dateCreated: 2026-12-03T08:11:15Z
+dateCreated: 2026-12-03T08:27:41.616Z
 ---
 
 # Hermes Agent on Kubernetes — From installation to recovery
