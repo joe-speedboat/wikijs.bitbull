@@ -82,6 +82,55 @@ velero backup create wiki-backup   --include-namespaces wiki   --default-volumes
 velero restore create --from-backup wiki-pv-full2 --wait
 ```
 
+### archive backup whole namespace
+
+* Vars (Velero node-agent, filesystem PVCs; bucket retention ≥ archive TTL):
+
+```bash
+ARCHIVE_NAMESPACE=nextcloud
+ARCHIVE_TTL=720d
+BACKUP=archive-$(date -u +%Y%m%d%H%M%S)-$ARCHIVE_NAMESPACE
+k() { kubectl -n "$ARCHIVE_NAMESPACE" "$@"; }
+```
+
+* Scale down. Stop external writers, CronJobs and reconcilers first. Check StatefulSet PVC retention is `Retain` on scale-down. The archive restores at zero replicas.
+
+```bash
+k scale deployment,statefulset --all --replicas=0
+k get pods,pvc   # proceed when writers are gone and all claims are Bound
+```
+
+* Mount each cold PVC read-only (Velero cannot file-back up an unmounted claim):
+
+```bash
+set -euo pipefail
+claims=$(k get pvc -o json)
+for pvc in $(jq -r '.items[].metadata.name' <<<"$claims"); do
+  spec=$(jq -nc --arg pvc "$pvc" '{spec:{automountServiceAccountToken:false,
+    volumes:[{name:"data",persistentVolumeClaim:{claimName:$pvc,readOnly:true}}],
+    containers:[{name:"reader",image:"busybox:1.37",command:["sh","-c","while :; do sleep 3600; done"],
+      volumeMounts:[{name:"data",mountPath:"/data",readOnly:true}]}]}}')
+  pod=reader-$(date +%s%N)
+  k run "$pod" --image=busybox:1.37 --restart=Never --labels="archive=$BACKUP" \
+    --annotations=backup.velero.io/backup-volumes=data --overrides="$spec"
+  k wait --for=condition=Ready "pod/$pod" --timeout=3m
+done
+```
+
+* Archive and verify. On restore, let the helper Pods restore the volumes before starting writers.
+
+```bash
+velero backup create "$BACKUP" --include-namespaces "$ARCHIVE_NAMESPACE" \
+  --ttl "$(( ${ARCHIVE_TTL%d} * 24 ))h" --wait
+velero backup describe "$BACKUP" --details
+kubectl -n velero get backup "$BACKUP" -o json | jq -e '.status.phase == "Completed"'
+kubectl -n velero get podvolumebackups -l "velero.io/backup-name=$BACKUP" -o json |
+  jq -e --argjson claims "$claims" '([$claims.items[].metadata.uid] -
+    [.items[] | select(.status.phase == "Completed" and (.status.snapshotID // "") != "")
+     | .metadata.labels["velero.io/pvc-uid"]]) == []'
+k delete pod -l "archive=$BACKUP"
+```
+
 ### Velero scheduled backup
 Short how-to for creating namespace-specific Velero backup schedules.
 
