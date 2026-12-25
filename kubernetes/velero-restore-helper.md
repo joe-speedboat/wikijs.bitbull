@@ -1,170 +1,300 @@
 ---
-title: 'Velero: Warum ein ReplicaSet mit null Replikas den Restore-Pod löscht'
-description: 'Am Beispiel Jellyfin: Einen verschwundenen Hilfspod diagnostizieren, den Volume-Restore vom Anwendungsstart trennen und die SQLite-Datenbank prüfen.'
+title: 'Velero-Restore mit Jellyfin: sechs Fälle, drei Verfahren'
+description: 'Wann genügt der Standard-Restore? Wann braucht es einen Hilfspod? Wann darf Velero ein bestehendes Volume überschreiben? Mit einem gemeinsamen Testlabor.'
 published: true
-date: 2026-12-25T11:51:02.000Z
+date: 2026-12-25T14:35:26.000Z
 tags: kubernetes, velero, backup, restore, jellyfin
 editor: markdown
 dateCreated: 2026-12-25T11:51:02.000Z
 ---
 
-# Velero: Warum ein ReplicaSet mit null Replikas den Restore-Pod löscht
+# Velero-Restore mit Jellyfin: sechs Fälle, drei Verfahren
 
-Der PVC ist `Bound`. Velero meldet `InProgress`. Der Pod, der eben noch auf sein Volume gewartet hat, ist verschwunden. Im Eventlog steht `SuccessfulDelete` – ausgerechnet bei einem Restore, der nicht weiterläuft.
+**Soll ein bestehendes Volume überschrieben werden?** Nur dann kommt hier **C (In-place)** zum Einsatz. Bei einem neuen Volume entscheidet die zweite Frage: **Darf Jellyfin die Datenbank nach der Wiederherstellung sofort öffnen?** Wenn ja, genügt **A (Standard)**. Wenn nein, wähle **B (kontrolliert)**.
 
-Bei einem isolierten Jellyfin-Restore war das der entscheidende Hinweis. Wir wollten die Datenbank prüfen, **bevor Jellyfin sie zum ersten Mal öffnet**. Deshalb stand das Deployment auf `replicas: 0`. Damit hatten wir den gewünschten Zustand geändert, aber den Controller nicht angehalten.[1]
+| Fall | Verfahren | Warum? |
+|---|---|---|
+| 1. Namespace verloren | A | Applikation und Daten fehlen. Die gesicherte Replikazahl bleibt erhalten. |
+| 2. Neuer Cluster | A | Die Infrastruktur ändert sich, der Anwendungsstart nicht. |
+| 3. Isolierter Restore-Test | A | Die Kopie darf starten, aber keine produktiven Systeme erreichen. |
+| 4. Datenbank vor dem Start prüfen | B | Erst den gesicherten Zustand prüfen, dann Jellyfin schreiben lassen. |
+| 5. Vorhandenes Volume überschreiben | C | Die Identität des vorhandenen Volumes muss erhalten bleiben. |
+| 6. Einzelne Datei retten | B | Eine separate Kopie genügt. Die laufende Anwendung bleibt unberührt. |
 
-## Wer macht was?
+**Was bei der Jellyfin-Probe passiert ist:** Getestet wurde Fall 4, nicht der Standard-Restore. Wir setzten das Deployment bewusst auf null Replikas. Sein ReplicaSet löschte den passenden Hilfspod. Nach Trennung der Labels gelang der Restore. Das war kein gescheiterter Standard-Restore. Die vereinfachten Laborbefehle wurden lokal mit simulierten Clusteraufrufen geprüft, nicht in sechs Live-Tests.
 
-| Komponente | Aufgabe beim File System Backup (FSB) |
-|---|---|
-| PVC und PV | Der Claim fordert Speicher an, das Volume stellt ihn bereit. `Bound` bestätigt die Zuordnung, nicht den Inhalt. |
-| Restore-Pod | Verwendet den Claim. Bei `WaitForFirstConsumer` ermöglicht der eingeplante Pod die verzögerte Bereitstellung des Volumes.[2] |
-| `restore-wait` | Von Velero eingefügter Init-Container. Er hält den Anwendungsstart auf, während die Daten zurückgeschrieben werden.[3] |
-| Velero Node-Agent | Stellt die Volume-Daten aus dem Backup-Repository wieder her. Den Fortschritt zeigt der `PodVolumeRestore` (PVR).[3] |
-| Hilfspod | In diesem Verfahren der wiederhergestellte Pod mit geändertem Startbefehl. Statt Jellyfin läuft nach den Init-Containern nur `sleep`. So bleibt Zeit für die Prüfung. |
+## Der Unterschied zwischen Pod und Anwendung
 
-**Ein selbst erstellter `sleep`-Pod löst keinen Velero-Restore aus.** Er kann die Bereitstellung des Volumes auslösen. Für den Inhalt braucht es zusätzlich den Restore des gesicherten Pods mit der Zuordnung zu seinem `PodVolumeBackup` (PVB). Bei einem normalen Restore mit sofortigem Anwendungsstart genügt in der Regel der von Velero eingefügte Init-Container `restore-wait`.[3][5]
-
-## Warum der Pod verschwindet
-
-Ein ReplicaSet kann einen passenden Pod ohne steuernden Besitzer übernehmen. Entscheidend sind der Namespace, der vollständige Selector und die `ownerReferences` des Pods. Ein ähnlicher Pod-Name allein genügt nicht.[1]
+Bei Velero File System Backup (FSB) benötigt der Node-Agent einen Pod mit dem eingebundenen Claim. Bei `WaitForFirstConsumer` stösst der Pod zudem die verzögerte Bereitstellung des PV an. `Bound` heisst nur, dass der Speicher zugeordnet ist.[2][3][5]
 
 ```text
-Deployment: replicas = 0
-  └─ ReplicaSet: Soll = 0
-       │
-       ├─ Velero erstellt einen Pod mit passenden Labels.
-       ├─ Das ReplicaSet übernimmt den freien Pod. Ist = 1.
-       └─ Das ReplicaSet löscht den überzähligen Pod. Ist = 0.
-
-Ergebnis: Der Controller hat sein Ziel erreicht.
-          Velero fehlt der Pod für den Volume-Restore.
+A  Pod → restore-wait → Jellyfin startet automatisch → Funktion prüfen
+B  Pod → restore-wait → sleep → Daten prüfen → Hilfspod entfernen → Jellyfin starten
+C  Vorhandenen Claim freistellen → Daten darauf zurückschreiben → Dienst prüfen
 ```
 
-Das erklärt den scheinbaren Widerspruch: `SuccessfulDelete` ist ein Erfolg für das ReplicaSet, nicht für die Wiederherstellung. **Ein schnelleres `kubectl label` nach dem Anlegen ist keine verlässliche Lösung.** Die Labels müssen bereits beim Erstellen des Pods stimmen.
+`restore-wait` ist ein von Velero eingefügter Init-Container. Er wartet auf die Datenübertragung, nicht auf eine manuelle Freigabe. Bei B wollen wir den ersten Zugriff **durch Jellyfin** verhindern, nicht den Mount durch einen Pod. Ein selbst erstellter `sleep`-Pod löst allein keinen Restore aus.
 
-## Diagnose: erst Events, dann Storage
+## Gemeinsames Labor: einmal vorbereiten
 
-Beispiel für Velero 1.19 mit Kopia. Die folgenden Befehle lesen nur. Namen anpassen und die Events zeitnah sichern, bevor Kubernetes sie verwirft.
+Nur in einem entbehrlichen Testcluster ausführen. Voraussetzung: Bash, `kubectl`, Velero CLI und Server 1.19 mit Kopia, laufender Node-Agent, erreichbares Standard-Backupziel, dynamische Standard-StorageClass, NetworkPolicy-Unterstützung, `curl` und lokal `sqlite3`. Die Beispiele verwenden einen eigenen Namespace ohne Ingress, ohne weitere Writer und ohne GitOps-Abgleich. Die Variablen und Funktionen gelten für eine Bash-Sitzung. Nach der Vorbereitung nur die gewünschten Fälle ausführen. Für B und C auch `isolieren` aus Fall 3 definieren. Fall 5 zuletzt testen, da er das Laborvolume überschreibt.
 
 ```bash
-SRC=streaming
-DST=streaming-drill
-VELERO_NS=velero
-BACKUP=jellyfin-backup
-RESTORE=jellyfin-drill
-
-kubectl config current-context
-kubectl -n "$DST" get deploy,rs,pods,pvc -o wide
-kubectl -n "$DST" get rs -o custom-columns='NAME:.metadata.name,SOLL:.spec.replicas,LABELS:.spec.selector.matchLabels,EXPR:.spec.selector.matchExpressions'
-kubectl -n "$DST" get pods -o custom-columns='POD:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[*].name,LABELS:.metadata.labels'
-kubectl -n "$DST" get events --sort-by=.metadata.creationTimestamp \
-  -o custom-columns='ZEIT:.metadata.creationTimestamp,OBJEKT:.involvedObject.name,GRUND:.reason,MELDUNG:.message'
+set -euo pipefail
+umask 077
+LAB=mein-testkontext                 # anpassen
+CTX=$LAB
+SRC=jf-lab
+V=velero
+RUN=$(date -u +%Y%m%d%H%M%S)
+B=jf-$RUN
+WORK=$(mktemp -d)
+k() { kubectl --context "$CTX" "$@"; }
+v() { velero --kubecontext "$CTX" -n "$V" "$@"; }
+k get nodes
+k get storageclass
+k -n "$V" get backupstoragelocations,daemonsets
+v version
 ```
 
-Suche beim ReplicaSet nach `SuccessfulDelete` mit `Deleted pod: <Podname>`. Vergleiche den Namen mit dem PVR. Ist der Pod noch vorhanden, prüfe die UID und den Eintrag mit `controller: true` in `metadata.ownerReferences`. Pods können unter demselben Namen neu entstehen. Ist der Pod bereits weg, belegen die Events die Löschung, aber nicht zwingend jeden Schritt der vorherigen Übernahme.
+### Testanwendung und Sicherung
+
+Der Test verwendet nur das persistente Volume `config`. Die Markerdatei zeigt später, ob tatsächlich Daten zurückgekommen sind. `create` statt `apply` verhindert, dass das Labor eine bestehende Installation verändert.
 
 ```bash
-velero -n "$VELERO_NS" restore describe "$RESTORE" --details
-kubectl -n "$VELERO_NS" get podvolumebackups \
-  -l "velero.io/backup-name=$BACKUP" \
-  -o custom-columns='NS:.spec.pod.namespace,POD:.spec.pod.name,VOL:.spec.volume,PHASE:.status.phase,SNAPSHOT:.status.snapshotID,BYTES:.status.progress.bytesDone'
-kubectl -n "$VELERO_NS" get podvolumerestores \
-  -l "velero.io/restore-name=$RESTORE" \
-  -o custom-columns='NS:.spec.pod.namespace,POD:.spec.pod.name,UID:.spec.pod.uid,VOL:.spec.volume,PHASE:.status.phase,SNAPSHOT:.spec.snapshotID,BYTES:.status.progress.bytesDone'
+k create namespace "$SRC"
+SOURCE_UID=$(k get ns "$SRC" -o jsonpath='{.metadata.uid}')
+test -n "$SOURCE_UID"
+k -n "$SRC" create -f - <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: jellyfin-config}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: jellyfin}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: jellyfin}}
+  template:
+    metadata:
+      labels: {app: jellyfin}
+      annotations: {backup.velero.io/backup-volumes: config}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: jellyfin
+          image: jellyfin/jellyfin:12.3
+          ports: [{containerPort: 8096}]
+          volumeMounts: [{name: config, mountPath: /config}]
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: jellyfin-config}
+YAML
+k -n "$SRC" expose deployment jellyfin --port=8096 --type=ClusterIP
+k -n "$SRC" rollout status deployment/jellyfin --timeout=180s
+k -n "$SRC" exec deploy/jellyfin -- sh -c 'command -v curl && command -v sleep'
+k -n "$SRC" port-forward service/jellyfin 18096:8096
 ```
 
-| Beobachtung | Nächste Prüfung |
-|---|---|
-| PVC `Pending`, kein Pod | `volumeBindingMode`, Scheduler-Events, verfügbare Nodes und Provisioner prüfen. |
-| PVC `Bound`, Pod fehlt, `SuccessfulDelete` | Löschendes ReplicaSet, Selector und Pod-Zuordnung prüfen. Nicht zuerst das Repository reparieren. |
-| Pod vorhanden, `restore-wait` wartet | PVR, Node-Agent auf dem Zielnode, Repository-Zugriff und Fortschritt prüfen. Solange Bytes übertragen werden, ist Warten normal. |
-| Kein passendes PVB für `config` | Sicherungspunkt und Backup-Auswahl prüfen. Die PVC-Definition allein enthält keine Datenbank. |
+Unter `http://127.0.0.1:18096` den Assistenten abschliessen, einen Testbenutzer anlegen und den Port-Forward mit `Ctrl+C` beenden. Falls die Shell dabei endet, die Variablen und Funktionen im ursprünglichen Labor-Kontext wiederherstellen, nicht die Quelle neu anlegen. Das Labor braucht keine Mediendateien. Vor der Sicherung Schreibzugriffe vermeiden: FSB liest das laufende Dateisystem und garantiert keinen atomaren SQLite-Zeitpunkt.[3]
 
-## Kontrollierter Restore in einen neuen Namespace
+```bash
+k -n "$SRC" exec deploy/jellyfin -- test -s /config/data/jellyfin.db
+k -n "$SRC" exec deploy/jellyfin -- sh -c 'echo gesichert > /config/probe.txt'
+backup() {
+  v backup create "$1" --include-namespaces "$SRC" --snapshot-volumes=false --ttl 24h --wait
+  v backup describe "$1" --details
+  [[ $(k -n "$V" get backups.velero.io "$1" -o jsonpath='{.status.phase}') == Completed ]]
+  k -n "$V" get podvolumebackups -l "velero.io/backup-name=$1" \
+    -o custom-columns='POD:.spec.pod.name,VOL:.spec.volume,PHASE:.status.phase,SNAPSHOT:.status.snapshotID,BYTES:.status.progress.bytesDone'
+}
+backup "$B"
+```
 
-**Geltungsbereich:** eine isolierte Wiederherstellungsprobe auf einem neuen Volume. Kein Restore über ein bestehendes Produktivvolume. Für einen In-place-Restore beschreibt Velero ein anderes Vorgehen: Controller unter Erhalt der Claims und Volumes entfernen und mit dem Restore wiederherstellen. Nur auf null zu skalieren reicht dort ausdrücklich nicht.[3]
+**Stopp**, wenn Backup oder `PodVolumeBackup` (PVB) für `config` nicht `Completed` sind. Snapshot-ID und Bytezahl notieren. Ein gesichertes PVC-Objekt allein enthält keine Datenbank.
 
-Im Beispiel gibt es nur das Deployment `jellyfin`, einen `ClusterIP`-Service, den Claim `jellyfin-config` und einen Pod mit genau einem Anwendungscontainer `jellyfin`. Das Volume `config` liegt unter `/config`. Deployment und Service selektieren `app.kubernetes.io/name: jellyfin`. Das ReplicaSet verwendet zusätzlich `pod-template-hash`. Der Container hat `/bin/sh`, `sleep`, eine Startup- und eine Readiness-Probe, keine Liveness-Probe und keine eigenen `args`. Keine weiteren Writer, Hooks oder automatischen Reconciler sind beteiligt.
+### Gemeinsame Restore- und Prüfbefehle
 
-### 1. Ziel absichern
+`restore` setzt `R` für die Diagnose. Es werden nur die vier Ressourcentypen dieses Labors ausgewählt, keine Ingress-Routen oder statischen PVs. Das Labor erwartet genau einen abgeschlossenen PVR. Der Filter gilt für alle Objekte dieser Typen im Quellnamespace, nicht nur für Jellyfin.
 
-- Einen **neuen, leeren** Namespace anlegen. Ein- und ausgehenden Verkehr per `NetworkPolicy` sperren und die Sperre mit einem Testpod nachweisen. Die Policy wirkt nur, wenn das Netzwerk-Plugin sie durchsetzt.[6]
-- Weder Ingress noch externe Services, produktive PVs oder ReplicaSets übernehmen. Nur den dynamisch bereitgestellten Test-Claim verwenden. Bei FSB provisioniert Kubernetes den neuen PV.[5]
-- Den `PodVolumeBackup` mit Status `Completed` für `config` dem richtigen Quellpod und Claim zuordnen. Snapshot-ID und Bytezahl notieren. Bei mehreren Replikas oder Volumes niemals nur die erste Zeile übernehmen.
+```bash
+report() {
+  v restore describe "$R" --details
+  k -n "$V" get podvolumerestores -l "velero.io/restore-name=$R" \
+    -o custom-columns='NS:.spec.pod.namespace,VOL:.spec.volume,PHASE:.status.phase,SNAPSHOT:.spec.snapshotID,BYTES:.status.progress.bytesDone'
+  k -n "$DST" get deploy,pods,pvc,svc
+}
+restore() {
+  R="jf-$1-$RUN"; shift
+  local map=()
+  if [[ $SRC != "$DST" ]]; then map=(--namespace-mappings "$SRC:$DST"); fi
+  v restore create "$R" --from-backup "$B" --include-namespaces "$SRC" \
+    --include-cluster-resources=false --include-resources deployments.apps,services,persistentvolumeclaims,pods \
+    "${map[@]}" "$@" --wait
+  report
+  [[ $(k -n "$V" get restores.velero.io "$R" -o jsonpath='{.status.phase}') == Completed ]]
+  [[ $(k -n "$V" get podvolumerestores -l "velero.io/restore-name=$R" \
+    -o jsonpath='{range .items[*]}{.spec.volume}:{.status.phase}{";"}{end}') == 'config:Completed;' ]]
+}
+check_app() {
+  k -n "$DST" rollout status deploy/jellyfin --timeout=180s
+  k -n "$DST" exec deploy/jellyfin -- cat /config/probe.txt
+  k -n "$DST" port-forward service/jellyfin 18096:8096
+}
+```
 
-### 2. Den Hilfspod vor der Erstellung vom Selector trennen
+**Nach jedem Restore:** `Completed` für Restore und `PodVolumeRestore` (PVR), Zielnamespace, Volume, Snapshot-ID und Bytezahl mit dem PVB vergleichen. Bei Fehlern `report` aufrufen und nicht blind erneut starten. `check_app` erwartet `gesichert`. Während des Port-Forwards in einem zweiten Terminal prüfen:
 
-Velero Resource Modifiers verändern die gesicherten Objekte **vor** ihrer Erstellung. Die Regel bezieht sich auf den **Quellnamespace** `streaming`, obwohl das Ziel `streaming-drill` heisst.[4]
+```bash
+curl -fsS http://127.0.0.1:18096/health
+curl -fsS http://127.0.0.1:18096/System/Info/Public
+```
 
-Beispiel für `restore-helper.yaml`. Vor dem Einsatz die Pfade mit dem gesicherten Pod vergleichen. Der Index `0` steht hier für Jellyfin. Ein `remove` auf eine fehlende Probe ist kein gültiger JSON Patch. Eigene Init-Container, Sidecars und Hooks müssen separat auf Schreibzugriffe geprüft werden. Veleros `restore-wait` darf dabei nicht entfernt werden.
+Erwartet: `Healthy`, `StartupWizardCompleted: true` und Anmeldung mit dem Testkonto. Danach `Ctrl+C`. Ein leerer Server kann ebenfalls `Healthy` sein.
 
-```yaml
+## A · Standard: ursprüngliche Replikazahl beibehalten
+
+### 1. Namespace vollständig verloren
+
+Im Ernstfall den fehlenden Namespace unter seinem bisherigen Namen wiederherstellen. Im Labor simulieren wir den Verlust durch einen neuen Namen, ohne die Quelle zu löschen. Das Ziel ist leer, der PVC wird neu provisioniert.[5]
+
+```bash
+CTX=$LAB
+DST=jf-loss-$RUN
+k create namespace "$DST"
+restore loss
+check_app
+```
+
+Für den echten Verlust `DST=$SRC` setzen und vorab mit `k get namespace "$DST"` ausdrücklich `NotFound` bestätigen. Ein Berechtigungsfehler ist kein Nachweis. Ohne Mapping stellt Velero am ursprünglichen Ort wieder her. Dieses Beispiel setzt voraus, dass keine alten Volumes neu gebunden werden.
+
+### 2. Wiederherstellung in einem neuen Cluster
+
+Zuerst kompatible APIs, Image-Zugriff, passende StorageClass und Node-Agent bereitstellen. Auf dem Ziel dieselbe Backup Storage Location mit demselben Bucket und Präfix **nur lesend** konfigurieren und das passende Kopia-Repository-Passwort sicher bereitstellen. Einen fehlenden Sicherungspunkt nicht durch ein leeres Backup ersetzen.[3][9]
+
+```bash
+CTX=mein-zweiter-testkontext          # anpassen
+[[ $CTX != "$LAB" ]] || exit 1
+k get nodes
+A_UID=$(kubectl --context "$LAB" get ns kube-system -o jsonpath='{.metadata.uid}')
+B_UID=$(k get ns kube-system -o jsonpath='{.metadata.uid}')
+[[ -n $A_UID && -n $B_UID && $A_UID != "$B_UID" ]] || exit 1
+k get storageclass
+k -n "$V" get backupstoragelocations,daemonsets
+v backup describe "$B" --details
+DST=jf-new-$RUN
+k create namespace "$DST"
+restore new
+check_app
+CTX=$LAB
+```
+
+Das Ziel muss den im Backup vermerkten StorageClass-Namen bereitstellen oder per Restore-Modifier übersetzen. Zwei Kontextnamen können auf denselben Cluster zeigen: vor dem Anlegen die tatsächliche Clusteridentität prüfen. Erst nach Abnahme externe Routen umschalten.
+
+### 3. Restore-Test im isolierten Namespace
+
+Die Anwendung darf automatisch starten. Was wir verhindern wollen, sind Verbindungen zu anderen Systemen. Eine wirksame NetworkPolicy und der Verzicht auf öffentliche Routen sind hier wichtiger als die Replikazahl.[6]
+
+```bash
+CTX=$LAB
+isolieren() {
+  k create namespace "$DST"
+  k -n "$DST" create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny-all}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+YAML
+}
+```
+
+Netzwerksperre vor dem Restore testen (IPv4-Beispiel):
+
+```bash
+DST=jf-isolated-$RUN
+isolieren
+IP=$(k -n "$SRC" get svc jellyfin -o jsonpath='{.spec.clusterIP}')
+k -n "$SRC" exec deploy/jellyfin -- curl -fsS --max-time 5 "http://$IP:8096/health"
+k -n "$DST" run netcheck --image=jellyfin/jellyfin:12.3 --restart=Never --command -- sleep 180
+k -n "$DST" wait --for=condition=Ready pod/netcheck --timeout=90s
+k -n "$DST" exec netcheck -- sh -c '
+  curl -fsS --max-time 5 "$1"; rc=$?
+  test "$rc" = 7 || test "$rc" = 28
+' sh "http://$IP:8096/health"
+k -n "$DST" delete pod netcheck --wait
+restore isolated
+check_app
+```
+
+Der Kontrollaufruf aus der Quelle muss funktionieren, der Testpod darf denselben Dienst nicht erreichen. Ein Verbindungsfehler allein beweist nicht die Ursache: bei Zweifel die Policy-Zähler des Netzwerk-Plugins prüfen. Bei unerwartetem Zugriff nicht fortfahren.
+
+## B · Kontrolliert: Daten prüfen, bevor Jellyfin startet
+
+### 4. SQLite-Datenbank vor dem ersten Start prüfen
+
+Das Deployment bleibt zunächst bei null Replikas. **Null ist ein Sollzustand, keine Pause.** Ein ReplicaSet kann einen ungebundenen Pod mit passenden Labels übernehmen und als überzählig löschen. Das Event `SuccessfulDelete` bezieht sich auf den Löschvorgang, nicht auf den Restore.[1]
+
+Deshalb ändern wir die Labels des gesicherten Pods **vor seiner Erstellung**, nicht die des Deployment-Templates. Der Hilfspod fällt damit auch aus dem Service-Selector. Der Quellnamespace der Modifier-Regel bleibt `jf-lab`. Das Labor hat genau einen Container ohne `args` oder Probes. Bei anderen Deployments zuerst Selector, Containerindex, Sidecars, Hooks und Probes prüfen.[4]
+
+```bash
+CTX=$LAB
+helper() {
+  DST="jf-$1-$RUN"
+  isolieren
+  local rules="jf-rules-$1-$RUN"
+  cat > "$WORK/$rules.yaml" <<'YAML'
 version: v1
 resourceModifierRules:
   - conditions:
       groupResource: deployments.apps
-      namespaces: [streaming]
+      namespaces: [jf-lab]
       resourceNameRegex: '^jellyfin$'
     patches:
-      - operation: replace
-        path: /spec/replicas
-        value: '0'
+      - {operation: replace, path: /spec/replicas, value: '0'}
   - conditions:
       groupResource: pods
-      namespaces: [streaming]
+      namespaces: [jf-lab]
       resourceNameRegex: '^jellyfin-[a-z0-9]+-[a-z0-9]+$'
     patches:
-      - operation: add
-        path: /metadata/labels/app.kubernetes.io~1name
-        value: restore-helper
-      - operation: add
-        path: /metadata/labels/pod-template-hash
-        value: isolated
+      - {operation: add, path: /metadata/labels/app, value: restore-helper}
+      - {operation: add, path: /metadata/labels/pod-template-hash, value: isolated}
       - operation: add
         path: /spec/containers/0/command
         value: '["/bin/sh","-c","exec sleep 3600"]'
-      - operation: remove
-        path: /spec/containers/0/startupProbe
-      - operation: remove
-        path: /spec/containers/0/readinessProbe
+YAML
+  k -n "$V" create configmap "$rules" --from-file="rules.yaml=$WORK/$rules.yaml"
+  restore "$1" --resource-modifier-configmap "$rules"
+  H=$(k -n "$DST" get pods -l app=restore-helper -o name)
+  [[ $H == pod/jellyfin-* && $H != *$'\n'* ]] || return 1
+  k -n "$DST" wait --for=condition=Ready "$H" --timeout=120s
+}
 ```
 
-`~1` steht im JSON Pointer für den Schrägstrich im Label-Schlüssel. Die Labels des **Deployment-Templates** bleiben unverändert. Nur der einzelne Restore-Pod soll aus der Auswahl des ReplicaSets und des Service fallen. Vergleiche auch `matchExpressions` und die Selektoren anderer Controller. Die Stunde mit `sleep` ist das Zeitfenster **nach** dem Init-Container, kein Restore-Timeout.
-
-### 3. Restore gezielt starten
-
-Die folgenden Befehle schreiben in den Cluster. Den Netzwerk-Testpod vorher entfernen, die NetworkPolicy beibehalten. Sie setzen die geprüfte, isolierte Testumgebung und ein Backup voraus, das dem beschriebenen Beispiel entspricht. Der Filter wählt Ressourcentypen, nicht einzelne Objektnamen. Bei weiteren Workloads im Quellnamespace nicht unverändert ausführen.
+Für die Datenbankprüfung jetzt den Hilfspod anfordern. Für die Dateirettung stattdessen direkt zu Fall 6 springen.
 
 ```bash
-set -eu
-: "${SRC:?}" "${DST:?}" "${VELERO_NS:?}" "${BACKUP:?}" "${RESTORE:?}"
-test "$SRC" = streaming && test "$DST" = streaming-drill || exit 1
-kubectl get namespace "$DST" >/dev/null
-existing=$(kubectl -n "$DST" get deploy,rs,sts,ds,job,cronjob,pod,pvc,svc,ingress -o name)
-test -z "$existing" || { echo 'Ziel nicht leer' >&2; exit 1; }
-
-kubectl -n "$VELERO_NS" create configmap "$RESTORE-rules" \
-  --from-file=rules.yaml=restore-helper.yaml
-velero -n "$VELERO_NS" restore create "$RESTORE" \
-  --from-backup "$BACKUP" --include-namespaces "$SRC" \
-  --namespace-mappings "$SRC:$DST" --include-cluster-resources=false \
-  --include-resources deployments.apps,services,persistentvolumeclaims,pods \
-  --resource-modifier-configmap "$RESTORE-rules" --wait
+helper inspect
 ```
 
-Bei einem abgebrochenen CLI-Aufruf zuerst den vorhandenen Restore, den PVR und die tatsächliche Belegung des Zielvolumes prüfen. Kein zweiter Restore auf Verdacht. In der Praxis musste nach dem Verlust des Hilfspods der verwaiste PVR kontrolliert abgebrochen werden. Erst nach bestätigtem Abbruch und Prüfung des leeren Testvolumes wurde nur der Pod mit abweichenden Labels erneut restauriert.
-
-### 4. Daten prüfen, dann Jellyfin starten
-
-Die Diagnosebefehle erneut ausführen. Der PVR muss `Completed` melden und zu Quell-Snapshot, Volume und Zielpod passen. Vergleiche die übertragenen Bytes. Prüfe, dass der Ziel-PV eine andere UID und einen anderen Speicherpfad hat und dass der Hilfspod der einzige Nutzer des Test-Claims ist.
-
-Für die SQLite-Prüfung einen freigegebenen Prüfcontainer mit `sqlite3` am **Testvolume** verwenden. Bei `ReadWriteOncePod` zuerst den Abschluss der Volume-Wiederherstellung bestätigen und den Hilfspod entfernen, bevor ein anderer Pod den Claim einbindet. Hauptdatei und vorhandene WAL-/SHM-Dateien zusammen lassen. Die Abfragen beziehen sich auf das Jellyfin-Schema des Beispiels. `integrity_check` deckt Fremdschlüsselverletzungen nicht ab.[7]
+Nach erfolgreichem PVR die ruhenden SQLite-Dateien auf einen geschützten Rechner kopieren. SQLite-Datenbank und vorhandene WAL-/SHM-Dateien zusammen lassen. Die Kopie enthält vertrauliche Anwendungsdaten. Die Abfragen beziehen sich auf das Schema des Beispiels.[7]
 
 ```bash
-DB=/config/data/jellyfin.db
-test -s "$DB" || exit 1
+mkdir -m 700 "$WORK/db"
+for name in jellyfin.db jellyfin.db-wal jellyfin.db-shm; do
+  k -n "$DST" exec "$H" -c jellyfin -- sh -ec '
+    if test -f "/config/data/$1"; then cat "/config/data/$1"; fi
+  ' sh "$name" > "$WORK/db/$name"
+  if [[ ! -s $WORK/db/$name ]]; then rm -- "$WORK/db/$name"; fi
+done
+DB=$WORK/db/jellyfin.db
+test -s "$DB"
 sqlite3 -readonly -bail "$DB" <<'SQL'
 PRAGMA integrity_check;
 PRAGMA foreign_key_check;
@@ -174,26 +304,99 @@ SELECT count(*) AS records, sum(IsFavorite) AS favorites,
 SQL
 ```
 
-Erwartet: `ok`, keine Zeilen für `foreign_key_check` und plausible Zähler **zum Sicherungszeitpunkt**. Ein erfolgreicher Exit-Code von `sqlite3` allein genügt nicht. Bei Abweichungen die Testkopie für die Analyse behalten. Eine Dateisicherung im laufenden Betrieb garantiert keinen konsistenten Zeitpunkt für alle Dateien.[3]
-
-Erst nach positiver Prüfung den Prüfcontainer und gegebenenfalls den eindeutig identifizierten Hilfspod entfernen, **nicht den Claim**. Die Bibliotheken für den Test nur lesbar einbinden und vor dem Start auf Zugriff prüfen. Bei fehlenden Pfaden nicht starten. Das wiederhergestellte Deployment darf erst jetzt auf eine Replika gehen.
+Erwartet: `ok`, **keine Zeilen** bei `foreign_key_check`, plausible Zähler zum Sicherungszeitpunkt. Ein Exit-Code allein genügt nicht. Bei Abweichungen die Kopie erhalten und nicht starten. Andernfalls nur den Hilfspod entfernen, den Claim behalten und Jellyfin freigeben:
 
 ```bash
-test "${DST:?}" = streaming-drill || exit 1
-kubectl -n "$DST" scale deployment/jellyfin --current-replicas=0 --replicas=1
-kubectl -n "$DST" rollout status deployment/jellyfin --timeout=180s
-kubectl -n "$DST" get pods,pvc,endpointslices
-kubectl -n "$DST" port-forward service/jellyfin 18096:8096
+[[ $DST == "jf-inspect-$RUN" ]] || exit 1
+k -n "$DST" delete "$H" --wait
+k -n "$DST" scale deploy/jellyfin --current-replicas=0 --replicas=1
+check_app
 ```
 
-In einem zweiten Terminal:
+**Falls der Pod verschwindet:** Vergleiche `Deleted pod: …` mit dem Namen und der UID im PVR. Prüfe sämtliche ReplicaSet-Selektoren und bei noch vorhandenem Pod den steuernden Besitzer. Ein späteres `kubectl label` kann zu spät kommen. Vor einem neuen Versuch den alten Restore, ausstehende Kopierjobs und das Zielvolume prüfen. Keine parallelen Writer starten.
 
 ```bash
-curl -fsS http://127.0.0.1:18096/health
-curl -fsS http://127.0.0.1:18096/System/Info/Public
+report
+k -n "$DST" get rs -o custom-columns='NAME:.metadata.name,SOLL:.spec.replicas,SELECTOR:.spec.selector'
+k -n "$DST" get pods -o custom-columns='POD:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[*].name,LABELS:.metadata.labels'
+k -n "$DST" get events --sort-by=.metadata.creationTimestamp
+k -n "$V" get podvolumerestores -l "velero.io/restore-name=$R" \
+  -o custom-columns='POD:.spec.pod.name,UID:.spec.pod.uid,PHASE:.status.phase'
 ```
 
-**Abnahme:** `Healthy`, erwartete Version, abgeschlossener Einrichtungsassistent und funktionierende Anmeldung. Im Browser einen bekannten Titel fortsetzen. Ein leerer Server kann ebenfalls `Healthy` sein. Danach Port-Forward beenden, Testinstanz stoppen und nur die freigegebenen Testressourcen nach Abgleich der UIDs und der Reclaim Policy entfernen. Den produktiven Dienst und dessen PVC nochmals prüfen.
+### 6. Eine einzelne Datei retten
+
+Die Anwendung läuft, nur eine Datei fehlt. Benutze die Funktion `helper` aus Fall 4 mit einem **eigenen Ziel**. Das gesamte Volume wird temporär restauriert, aber nur die gewünschte Datei wird exportiert. Es ist kein dateiweiser Download aus Kopia.
+
+```bash
+CTX=$LAB
+helper file
+[[ $DST == "jf-file-$RUN" ]] || exit 1
+k -n "$DST" exec "$H" -c jellyfin -- cat /config/probe.txt > "$WORK/probe.txt"
+grep -Fx gesichert "$WORK/probe.txt"
+```
+
+Die Datei lokal prüfen und nur nach separater Freigabe zurückspielen. Jellyfin im Testnamespace nicht starten. Eine aktive SQLite-Datenbank nie durch eine einzelne herauskopierte Datei ersetzen.
+
+## C · In-place: ein bestehendes Volume überschreiben
+
+### 5. Der Claim muss erhalten bleiben
+
+Beispiel: Eine fehlerhafte Änderung soll auf demselben Datenträger rückgängig gemacht werden. Ein regulärer Restore lässt vorhandene Volume-Daten standardmässig in Ruhe. `--existing-resource-policy=update` betrifft Kubernetes-Objekte, nicht die Dateien. Für FSB unterstützt Velero 1.19 `--existing-volume-data-policy=full` oder `incremental`.[8]
+
+**Destruktiver Labortest.** Dieser Fall verändert ausschliesslich die eigens angelegte Laborquelle `jf-lab`. Zuletzt ausführen. Wir ändern die Markerdatei und sichern den neuen Zustand separat. Ein frischer Restore dieser Sicherheitssicherung muss `geaendert` liefern, bevor wir den alten Stand darüber schreiben.
+
+```bash
+CTX=$LAB
+[[ $SRC == jf-lab && $B == "jf-$RUN" ]] || exit 1
+[[ $(k get ns "$SRC" -o jsonpath='{.metadata.uid}') == "${SOURCE_UID:?}" ]] || exit 1
+CLAIM=$(k -n "$SRC" get pvc jellyfin-config -o jsonpath='{.metadata.uid}')
+PV=$(k -n "$SRC" get pvc jellyfin-config -o jsonpath='{.spec.volumeName}')
+k -n "$SRC" exec deploy/jellyfin -- sh -c 'echo geaendert > /config/probe.txt'
+SAFE=jf-before-$RUN
+backup "$SAFE"
+DST=jf-safety-$RUN
+isolieren
+(B=$SAFE; restore safety)
+k -n "$DST" rollout status deploy/jellyfin --timeout=180s
+k -n "$DST" exec deploy/jellyfin -- cat /config/probe.txt | grep -Fx geaendert
+SAFETY_OK=$RUN
+```
+
+**Vor dem Überschreiben:** Sicherung und PVR des Sicherheits-Restores prüfen. Reconciliation durch GitOps oder Operatoren ausschliessen. Bei FSB den konsumierenden Controller entfernen, nicht nur auf null skalieren. Den separaten Claim und PV behalten. Das Labor hat keine weiteren Pods oder externen Nutzer. Bei anderen Workloads hier stoppen.[8]
+
+```bash
+DST=$SRC
+[[ $CTX == "$LAB" && $DST == jf-lab && $B == "jf-$RUN" && ${SAFETY_OK:?} == "$RUN" ]] || exit 1
+same_volume() {
+  [[ -n $CLAIM && -n $PV && $(k get ns "$DST" -o jsonpath='{.metadata.uid}') == "${SOURCE_UID:?}" ]] &&
+  [[ $(k -n "$DST" get pvc jellyfin-config -o jsonpath='{.metadata.uid}:{.spec.volumeName}:{.status.phase}') == "$CLAIM:$PV:Bound" ]]
+}
+same_volume
+k -n "$DST" delete deployment jellyfin --cascade=foreground --wait --timeout=120s
+pods=$(k -n "$DST" get pods -o name)
+test -z "$pods"
+same_volume
+restore inplace --existing-volume-data-policy=full
+same_volume
+check_app
+```
+
+Erwartet: unveränderter Claim und PV, wieder `gesichert`. Das Deployment kommt aus dem Backup. `full` überschreibt gesicherte Dateien; zusätzliche Dateien bleiben bei FSB ohne `--delete-extra-files` erhalten. `incremental` überträgt nur fehlende oder geänderte Inhalte. Eine abweichende Volume-Identität nicht übergehen. Bei Fehlern keine weitere Überschreibung: den geprüften Sicherheits-Restore separat nutzen und die Ursache klären.[8]
+
+## Labor aufräumen
+
+Port-Forwards beenden. Im jeweiligen Kontext mit `k get ns` und `k get pv` Zielnamen, Claims und Reclaim Policy prüfen. Das Beispiel löscht nur den Datei-Test. Für andere Tests den exakten Namen separat bestätigen. Bei `Retain` bleibt der PV bestehen. Keine pauschale Löschung im Namespace `velero`.
+
+```bash
+CTX=$LAB
+k -n "jf-file-$RUN" get pods,pvc
+k delete namespace "jf-file-$RUN" --wait
+k -n "$V" delete configmap "jf-rules-file-$RUN"
+k get pv
+```
+
+Auch die übrigen Test-Namespaces, die zweite Modifier-ConfigMap, die Labordaten in `$WORK` und den zweiten Cluster berücksichtigen. Backup-Aufbewahrung und Restore-Protokolle getrennt verwalten. Die Labor-Backups haben eine TTL von 24 Stunden.
 
 ## Sources
 
@@ -210,3 +413,6 @@ curl -fsS http://127.0.0.1:18096/System/Info/Public
 [6] [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies)
 
 [7] [SQLite: PRAGMA Statements](https://www.sqlite.org/pragma.html)
+[8] [Velero 1.19: Volume Data In-place Restore](https://velero.io/docs/v1.19/volume-data-inplace-restore/)
+
+[9] [Velero 1.19: Cluster Migration](https://velero.io/docs/v1.19/migration-case/)
