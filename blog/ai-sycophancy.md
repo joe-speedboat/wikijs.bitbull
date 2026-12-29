@@ -17,7 +17,7 @@ dateCreated: 2026-11-30T08:05:44.442Z
 Mit Google NotebookLM erstellter Dialog zu diesem Artikel (ca. 21 Minuten).
 
 <audio controls preload="none" aria-label="Warum KI-Chatbots zu Ja-Sagern werden">
-  <source src="/audio/warum-ki-chatbots-zu-ja-sagern-werden.m4a" type="audio/mp4">
+  <source src="/_files/audio/warum-ki-chatbots-zu-ja-sagern-werden.m4a" type="audio/mp4">
 </audio>
 
 [Audio direkt öffnen (M4A)](/audio/warum-ki-chatbots-zu-ja-sagern-werden.m4a)

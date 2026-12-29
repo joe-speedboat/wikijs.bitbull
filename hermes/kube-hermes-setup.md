@@ -15,7 +15,7 @@ dateCreated: 2026-12-03T08:27:41.616Z
 ### Video: Hermes Agent Setup
 
 <video controls preload="none" style="width: 100%; max-width: 1280px;" aria-label="Hermes Agent Setup">
-  <source src="/video/hermes-agent-setup.mp4" type="video/mp4">
+  <source src="/_files/video/hermes-agent-setup.mp4" type="video/mp4">
 </video>
 
 [Open the setup video directly (MP4, 6:31)](/video/hermes-agent-setup.mp4)
@@ -23,7 +23,7 @@ dateCreated: 2026-12-03T08:27:41.616Z
 ### Audio: Securing Hermes AI agents on Kubernetes
 
 <audio controls preload="none" aria-label="Hermes KI-Agenten auf Kubernetes absichern">
-  <source src="/audio/hermes-kubernetes-security.m4a" type="audio/mp4">
+  <source src="/_files/audio/hermes-kubernetes-security.m4a" type="audio/mp4">
 </audio>
 
 [Open the security discussion directly (M4A, 27:03)](/audio/hermes-kubernetes-security.m4a)

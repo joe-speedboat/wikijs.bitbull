@@ -13,7 +13,7 @@ dateCreated: 2026-10-26T09:12:19.844Z
 
 This page compares twelve commonly used tools for vector search, semantic retrieval, and retrieval-augmented generation (RAG). The products range from managed vector databases to database extensions, search platforms, and low-level libraries.
 
-![vector_search.png](/pics/vector_search.png)
+![vector_search.png](/pics/vector-search.png)
 
 
 

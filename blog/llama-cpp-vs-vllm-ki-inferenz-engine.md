@@ -13,7 +13,7 @@ dateCreated: 2026-12-02T10:30:00.000Z
 **Zum Anschauen: LLM Inference Engines 2026**
 
 <video controls preload="none" style="width: 100%; max-width: 1280px;" aria-label="LLM Inference Engines 2026">
-  <source src="/video/llm-inference-engines-2026.mp4" type="video/mp4">
+  <source src="/_files/video/llm-inference-engines-2026.mp4" type="video/mp4">
 </video>
 
 [Video direkt öffnen (MP4)](/video/llm-inference-engines-2026.mp4)
@@ -21,7 +21,7 @@ dateCreated: 2026-12-02T10:30:00.000Z
 **Zum Anhören: Warum Inference-Engines über KI-Performance entscheiden**
 
 <audio controls preload="none" aria-label="Warum Inference-Engines über KI-Performance entscheiden">
-  <source src="/audio/warum-inference-engines-ueber-ki-performance-entscheiden.m4a" type="audio/mp4">
+  <source src="/_files/audio/warum-inference-engines-ueber-ki-performance-entscheiden.m4a" type="audio/mp4">
 </audio>
 
 [Audio direkt öffnen (M4A)](/audio/warum-inference-engines-ueber-ki-performance-entscheiden.m4a)

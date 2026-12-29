@@ -13,7 +13,7 @@ dateCreated: 2026-12-01T06:30:56.684Z
 **Zum Anschauen: Autonome KI-Forschung**
 
 <video controls preload="none" style="width: 100%; max-width: 1280px;" aria-label="Autonome KI-Forschung">
-  <source src="/video/autonome-ki-forschung.mp4" type="video/mp4">
+  <source src="/_files/video/autonome-ki-forschung.mp4" type="video/mp4">
 </video>
 
 [Video direkt öffnen (MP4)](/video/autonome-ki-forschung.mp4)
@@ -21,7 +21,7 @@ dateCreated: 2026-12-01T06:30:56.684Z
 **Zum Anhören: Der Karpathy-Loop optimiert Code über Nacht**
 
 <audio controls preload="none" aria-label="Der Karpathy-Loop optimiert Code über Nacht">
-  <source src="/audio/karpathy-loop-optimiert-code-ueber-nacht.m4a" type="audio/mp4">
+  <source src="/_files/audio/karpathy-loop-optimiert-code-ueber-nacht.m4a" type="audio/mp4">
 </audio>
 
 [Audio direkt öffnen (M4A)](/audio/karpathy-loop-optimiert-code-ueber-nacht.m4a)

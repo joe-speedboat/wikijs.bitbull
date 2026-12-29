@@ -154,7 +154,7 @@ satellite-installer --scenario satellite --foreman-initial-organization "BITBULL
 
 ## Foreman Content Management - Menu Overview
 
-![foreman_35_menu.png](/foreman_35_menu.png)
+![foreman_35_menu.png](/foreman-35-menu.png)
 
 ## Manage Repos with Foreman
 

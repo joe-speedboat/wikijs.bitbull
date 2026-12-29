@@ -13,7 +13,7 @@ dateCreated: 2026-12-02T05:41:29.431Z
 **Zum Anschauen: KI-Prompt-Injections**
 
 <video controls preload="none" style="width: 100%; max-width: 1280px;" aria-label="KI-Prompt-Injections">
-  <source src="/video/ki-prompt-injections.mp4" type="video/mp4">
+  <source src="/_files/video/ki-prompt-injections.mp4" type="video/mp4">
 </video>
 
 [Video direkt öffnen (MP4)](/video/ki-prompt-injections.mp4)
@@ -21,7 +21,7 @@ dateCreated: 2026-12-02T05:41:29.431Z
 **Zum Anhören: Schutzarchitekturen für autonome KI-Agenten**
 
 <audio controls preload="none" aria-label="Schutzarchitekturen für autonome KI-Agenten">
-  <source src="/audio/schutzarchitekturen-fuer-autonome-ki-agenten.m4a" type="audio/mp4">
+  <source src="/_files/audio/schutzarchitekturen-fuer-autonome-ki-agenten.m4a" type="audio/mp4">
 </audio>
 
 [Audio direkt öffnen (M4A)](/audio/schutzarchitekturen-fuer-autonome-ki-agenten.m4a)

@@ -141,7 +141,7 @@ foreman-installer \
 
 
 # Foreman Content Management - Menu Overview
-![foreman_35_menu.png](/foreman_35_menu.png)
+![foreman_35_menu.png](/foreman-35-menu.png)
 
 # Manage Repos with Foreman
 * https://opensource.com/article/21/9/centos-stream-foreman
